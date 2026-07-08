@@ -1,0 +1,12 @@
+# СЦ «Респект» — краулеры LLM разрешены явно (MASTER_TZ I §2.9)
+User-agent: *
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: YandexBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Respect Pass — смарт-чек-ин</title>
+<meta name="robots" content="noindex">
+<!-- Официальный SDK Telegram Mini Apps -->
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+/* Палитра NEON SAKHA (MASTER_TZ II §1) */
+:root{
+  --bg-0:#04060B; --bg-1:#0A101C; --line:#1C2B3F;
+  --teal:#00E5C7; --green:#2BFF88; --text-0:#EAF4F1; --text-1:#8FA6B8;
+  --glass:rgba(10,16,28,.72); --glass-brd:rgba(0,229,199,.25);
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,monospace;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:var(--bg-0);color:var(--text-0);min-height:100vh;
+  font-family:-apple-system,"Inter","Segoe UI",Roboto,sans-serif;
+  display:flex;align-items:center;justify-content:center;padding:20px;
+  background-image:radial-gradient(circle at 20% 10%,rgba(0,229,199,.07),transparent 40%),
+                   radial-gradient(circle at 80% 90%,rgba(43,255,136,.06),transparent 40%)}
+.card{width:100%;max-width:420px;background:var(--glass);backdrop-filter:blur(18px);
+  -webkit-backdrop-filter:blur(18px);border:1px solid var(--glass-brd);border-radius:20px;
+  padding:28px;box-shadow:0 12px 48px rgba(0,0,0,.5)}
+.kicker{font-family:var(--mono);font-size:11px;letter-spacing:.3em;color:var(--teal);text-transform:uppercase;margin-bottom:10px}
+h1{font-size:22px;margin-bottom:6px}
+.sub{color:var(--text-1);font-size:14px;margin-bottom:22px}
+label{display:block;font-family:var(--mono);font-size:11px;letter-spacing:.2em;color:var(--text-1);margin-bottom:8px;text-transform:uppercase}
+input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid var(--glass-brd);
+  background:rgba(4,6,11,.6);color:var(--text-0);font-size:16px;outline:none;transition:border .2s}
+input:focus{border-color:var(--teal);box-shadow:0 0 0 3px rgba(0,229,199,.15)}
+.btn{width:100%;margin-top:18px;padding:15px;border:0;border-radius:12px;cursor:pointer;
+  font-size:16px;font-weight:700;background:var(--teal);color:#032620;
+  box-shadow:0 0 24px rgba(0,229,199,.35)}
+.btn:disabled{opacity:.4;box-shadow:none;cursor:not-allowed}
+.hint{font-family:var(--mono);font-size:11px;color:var(--text-1);margin-top:14px;text-align:center}
+#done{display:none;text-align:center}
+#done .code{font-family:var(--mono);font-size:38px;font-weight:700;color:var(--green);
+  text-shadow:0 0 18px rgba(43,255,136,.5);margin:14px 0 4px}
+#done .qr{width:150px;height:150px;background:#fff;border-radius:14px;padding:10px;margin:18px auto}
+#done .qr svg{width:100%;height:100%}
+.wallet-btn{display:inline-flex;align-items:center;gap:8px;background:#000;border:1px solid #333;color:#fff;
+  border-radius:10px;padding:10px 20px;font-size:14px;text-decoration:none;margin-top:6px}
+.wallet-note{font-family:var(--mono);font-size:10px;color:var(--text-1);margin-top:8px}
+.addr{color:var(--text-1);font-size:13px;margin-top:12px}
+</style>
+</head>
+<body>
+
+<div class="card" id="form">
+  <div class="kicker">// respect pass · чек-ин</div>
+  <h1>Оформим пропуск</h1>
+  <p class="sub">Одно поле — имя. Телефон Telegram передаст сам, вводить не нужно.</p>
+  <label for="name">Ваше имя / Эн аатыҥ</label>
+  <input id="name" type="text" autocomplete="given-name" placeholder="Айсен" maxlength="64">
+  <!-- Кнопка-дублёр для запуска вне Telegram (в Telegram — нативная MainButton) -->
+  <button class="btn" id="submit" disabled>Получить Respect Pass</button>
+  <p class="hint" id="env-hint">// открыто вне Telegram — демо-режим</p>
+</div>
+
+<div class="card" id="done">
+  <div class="kicker">// пропуск выдан</div>
+  <h1 id="greet">Готово!</h1>
+  <div class="code" id="pass-code">RP-0000</div>
+  <div style="font-family:var(--mono);font-size:11px;color:var(--text-1);letter-spacing:.2em">№ ПРОПУСКА</div>
+  <div class="qr"><svg id="qr" viewBox="0 0 21 21" shape-rendering="crispEdges"></svg></div>
+  <a class="wallet-btn" id="wallet" href="/wallet/RespectPass.pkpass" download> Добавить в Apple Wallet</a>
+  <p class="wallet-note">// демо: .pkpass без подписи Apple — iOS не установит</p>
+  <p class="addr">Покажите QR на пр. Ленина, 38 — приёмка без очереди.</p>
+</div>
+
+<script>
+/* ============================================================
+   Telegram Mini App: сбор имени → выдача Respect Pass RP-XXXX
+   - имя предзаполняется из initDataUnsafe.user
+   - start_param приходит по контракту v1_src_cmp_ab_cid (MASTER_TZ I §4.2)
+   - в Telegram работает нативная MainButton + HapticFeedback
+   ВАЖНО (прод): initData обязательно валидировать на сервере по
+   HMAC-SHA256 с ключом бота — до создания лида в Bitrix24 (I §4.3).
+   ============================================================ */
+const tg = window.Telegram && window.Telegram.WebApp;
+const inTG = !!(tg && tg.initData);
+const nameInput = document.getElementById('name');
+const submitBtn = document.getElementById('submit');
+const envHint = document.getElementById('env-hint');
+
+if (tg) {
+  tg.ready();
+  tg.expand();
+  try { tg.setHeaderColor('#04060B'); tg.setBackgroundColor('#04060B'); } catch (e) {}
+}
+
+/* Разбор payload v1_src_cmp_ab_cid из start-параметра диплинка */
+function parseStartParam() {
+  const raw = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+  const p = raw.split('_');
+  if (p[0] !== 'v1' || p.length < 5) return { src: 'o', cmp: '', ab: 'a', cid: '' };
+  return { src: p[1], cmp: p[2] === '0' ? '' : p[2], ab: p[3], cid: p[4] };
+}
+const utm = parseStartParam();
+
+/* Предзаполнение имени из профиля Telegram */
+const tgUser = tg && tg.initDataUnsafe && tg.initDataUnsafe.user;
+if (tgUser && tgUser.first_name) nameInput.value = tgUser.first_name;
+
+if (inTG) {
+  envHint.textContent = '// telegram mini app · защищённая сессия';
+  submitBtn.style.display = 'none'; // в TG — нативная MainButton
+  tg.MainButton.setParams({ text: 'ПОЛУЧИТЬ RESPECT PASS', color: '#00E5C7', text_color: '#032620' });
+  tg.MainButton.onClick(issuePass);
+}
+
+function refresh() {
+  const ok = nameInput.value.trim().length >= 2;
+  submitBtn.disabled = !ok;
+  if (inTG) ok ? tg.MainButton.show() : tg.MainButton.hide();
+}
+nameInput.addEventListener('input', refresh);
+refresh();
+
+function issuePass() {
+  const name = nameInput.value.trim();
+  if (name.length < 2) return;
+
+  // Номер пропуска: стабильный для юзера TG, случайный в демо.
+  // Прод: RP-номер выдаёт backend по ID лида Bitrix24 (serialNumber = RP-ID).
+  const seed = tgUser ? tgUser.id : Math.floor(Math.random() * 1e9);
+  const code = 'RP-' + String(1000 + (seed % 9000));
+
+  const payload = JSON.stringify({
+    type: 'pass_request',
+    name: name,
+    code: code,
+    lang: (tgUser && tgUser.language_code) || 'ru',
+    utm_src: utm.src,
+    utm_cmp: utm.cmp,
+    ab_variant: utm.ab,
+    cid: utm.cid
+  });
+
+  if (inTG) {
+    try { tg.HapticFeedback.notificationOccurred('success'); } catch (e) {}
+    try {
+      tg.sendData(payload); // keyboard-button режим — закроет Mini App
+    } catch (e) { /* inline-режим: прод-бэкенд заберёт данные через initData */ }
+  }
+
+  // Экран пропуска (если Mini App не закрылся / демо-режим)
+  document.getElementById('form').style.display = 'none';
+  document.getElementById('done').style.display = 'block';
+  document.getElementById('greet').textContent = name + ', готово!';
+  document.getElementById('pass-code').textContent = code;
+  drawQR('RESPECT-PASS:' + code);
+}
+submitBtn.addEventListener('click', issuePass);
+
+/* Псевдо-QR (визуальная заглушка — настоящий QR выдаёт бот) */
+function drawQR(str) {
+  let h = 2166136261;
+  for (const c of str) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); }
+  const rnd = () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; return (h >>> 0) / 4294967296; };
+  const N = 21, finder = (x, y) => (x < 7 && y < 7) || (x >= N - 7 && y < 7) || (x < 7 && y >= N - 7);
+  let cells = '';
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    let fill = false;
+    if (finder(x, y)) {
+      const lx = x >= N - 7 ? x - (N - 7) : x, ly = y >= N - 7 ? y - (N - 7) : y;
+      fill = lx === 0 || lx === 6 || ly === 0 || ly === 6 || (lx > 1 && lx < 5 && ly > 1 && ly < 5);
+    } else fill = rnd() > .52;
+    if (fill) cells += `<rect x="${x}" y="${y}" width="1" height="1"/>`;
+  }
+  document.getElementById('qr').innerHTML = `<g fill="#0A101C">${cells}</g>`;
+}
+</script>
+</body>
+</html>
